@@ -44,7 +44,7 @@ LiDAR 방 스캔(USDZ, PLY, XYZ)과 가우시안 스플랫(PLY, SPZ, SOG, splat)
 
 | 파일 | 되는 것 |
 |---|---|
-| `.ply` | 3DGS 학습 결과(`f_dc_0` 이 있는 PLY). 압축 PLY(`.compressed.ply`)는 열지 못한다 |
+| `.ply` | 3DGS 학습 결과(`f_dc_0` 이 있는 바이너리 PLY). ASCII 면 점으로 연다. 압축 PLY(`.compressed.ply`)는 열지 못한다 |
 | `.spz` | 된다 |
 | `.sog` | v2. v3 부터는 열지 않고 메시지를 띄운다. v2, SPZ, PLY 중 하나로 저장하면 된다 |
 | `.splat` | 된다 |

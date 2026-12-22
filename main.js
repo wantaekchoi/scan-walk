@@ -56,6 +56,7 @@ function readFile(file) {
 }
 
 // file: File from picker/drop, or the Blob from IndexedDB (save = false)
+// true: opened, false: bad file, null: the file may be fine but the splat renderer did not download
 async function open(file, save = true) {
   try {
     const buf = await readFile(file);
@@ -88,7 +89,7 @@ async function open(file, save = true) {
       $('msg').textContent = text;
       $('intro').hidden = false;
     }
-    return false;
+    return e.keep ? null : false;
   }
 }
 
@@ -154,17 +155,30 @@ function ply(buf) {
 
 // Gaussian splats. The renderer is 2.9MB, so it loads with the first splat file.
 const SPLATS = ['spz', 'sog', 'splat', 'ksplat'];
-const isSplatPly = buf => new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096))).split('end_header')[0].includes(' f_dc_0');
+// Spark refuses ASCII PLY; PLYLoader opens it as points
+function isSplatPly(buf) {
+  const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096))).split('end_header')[0];
+  return head.includes('format binary_little_endian') && head.includes(' f_dc_0');
+}
 let spark = null;
 async function splats(buf, fileName) {
   if (/\.sog$/i.test(fileName)) checkSog(buf);
-  const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
+  const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark').catch(() => { // browsers remember the failure until a reload
+    throw Object.assign(new Error('스플랫 렌더러를 내려받지 못했습니다. 연결을 확인하고 페이지를 새로 고쳐 주세요'), { keep: true });
+  });
   const mesh = new SplatMesh({ fileBytes: buf, fileName });
   await mesh.initialized;
   if (!mesh.numSplats) throw new Error('점이 없습니다');
   if (!spark) scene.add(spark = new SparkRenderer({ renderer }));
   mesh.userData.splats = true;
   return new THREE.Group().add(mesh);
+}
+
+function dropSpark() {
+  if (!spark) return;
+  scene.remove(spark);
+  spark.dispose();
+  spark = null;
 }
 
 // Spark 2.4.0 opens SOG v3 without an error and draws it wrong
@@ -233,6 +247,7 @@ function setModel(group) {
     o.userData.mats = [many ? flatMats : flatMats[0], many ? litMats : litMats[0]];
     o.material = o.userData.mats[+lit];
   });
+  if (!splat) dropSpark();
   $('light').hidden = !meshes;
   model = group;
   fix.add(model);
@@ -399,7 +414,15 @@ canvas.addEventListener('webglcontextlost', () => {
   mark(true);
   busy('그래픽 메모리가 모자라 화면을 잃었습니다. 안 돌아오면 페이지를 새로 고쳐 주세요.');
 });
-canvas.addEventListener('webglcontextrestored', () => { mark(false); busy(null); });
+canvas.addEventListener('webglcontextrestored', () => {
+  if (spark) { // its GPU-made splat and order textures are gone; a new one makes them again
+    const Spark = spark.constructor;
+    dropSpark();
+    scene.add(spark = new Spark({ renderer }));
+  }
+  mark(false);
+  busy(null);
+});
 
 const timer = new THREE.Timer();
 timer.connect(document); // no huge dt after a hidden tab
@@ -437,7 +460,7 @@ function idb(mode, fn) {
   });
 }
 
-window.app = { input, open, bounds, start, camera, fly, get model() { return model; } }; // for tests
+window.app = { input, open, bounds, start, camera, fly, get model() { return model; }, get spark() { return spark; } }; // for tests
 
 // set while reopening; still set at start-up = that reopen killed the tab
 const MARK = 'scan-walk-opening';
@@ -449,9 +472,11 @@ async function reopen() {
   $('msg').textContent = '';
   mark(true);
   const ok = await open(saved, false);
+  const limit = performance.now() + 10000; // splats are sorted in a worker before the first real draw
+  while (spark && !spark.activeSplats && performance.now() < limit) await new Promise(requestAnimationFrame);
   for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame); // texture upload happens in the first frames
   mark(false);
-  if (!ok) forget();
+  if (ok === false) forget();
 }
 
 function forget() {
