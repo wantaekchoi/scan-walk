@@ -11,6 +11,7 @@ if (!A) throw new Error('set ASSETS to the folder made by test/make_room.py');
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:8765/';
 const SHOTS = process.env.SHOTS;
 const LOADER_URL = 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/loaders/USDLoader.js';
+const SPARK_URL = 'https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.min.js';
 
 const results = [];
 const check = (name, ok, detail) => { results.push(!!ok); console.log(ok ? 'PASS' : 'FAIL', name, JSON.stringify(detail)); };
@@ -466,6 +467,12 @@ async function objectView(page, tag, file = 'object.usdz') {
   await loaded(page).catch(() => {});
   check('splats: reopened from IndexedDB after a reload', (await count()) === 13586 && (await drawn()) > 60, await count());
 
+  await page.evaluate(() => { window.__lose = document.getElementById('c').getContext('webgl2').getExtension('WEBGL_lose_context'); window.__lose.loseContext(); });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.__lose.restoreContext());
+  const restored = await drawn();
+  check('splats: drawn again after WebGL context loss without moving', restored > 60 && `${(await state(page)).pos}` === `${s.pos}`, { restored });
+
   await load(page, 'hall.ply');
   s = await state(page);
   check('hall, half its splats on a desk, strays 50m off: starts across the hall from the desk', near(s.start[0], 0, 0.5) && near(s.start[1], 1.5, 0.5) && s.start[2] > 0.5 && s.start[2] < 1.8 && (await drawn()) > 60, s);
@@ -475,8 +482,62 @@ async function objectView(page, tag, file = 'object.usdz') {
   s = await state(page);
   check('a mesh scan after splats: opens, 조명 is back', (await count()) === 0 && near(s.start[1], 1.6, 0.01) && await page.isVisible('#light') && (await brightness(page)) > 60, s);
 
-  const unexpected = warnings.filter(w => !w.includes('SOG v3') && !w.includes('USDAParser'));
+  check('a mesh scan after splats: splat renderer dropped', await page.evaluate(() => window.app.spark === null), null);
+  await load(page, 'room.spz');
+  await load(page, 'room_y.usdz'); // switched away while the first sort may still run
+  await load(page, 'room.spz');
+  check('splats after a mesh scan: drawn', (await count()) === 13586 && (await drawn()) > 60, await count());
+
+  const fs = await import('node:fs');
+  const ascii = fs.readFileSync(`${A}/room.ply`, 'latin1').replace('property float curvature', 'property float f_dc_0');
+  await page.setInputFiles('#file', { name: 'ascii.ply', mimeType: 'application/octet-stream', buffer: Buffer.from(ascii, 'latin1') });
+  await page.waitForFunction(() => { let p = false; window.app.model.traverse(o => { p ||= o.isPoints; }); return p; }, null, { timeout: 5000 }).catch(() => {});
+  const asPoints = await page.evaluate(() => { let n = 0; window.app.model.traverse(o => { if (o.isPoints) n = o.geometry.attributes.position.count; }); return n; });
+  check('ascii PLY with f_dc_0: opens as points', asPoints === 52749, asPoints);
+
+  // three frees pre-loss GPU objects after a restore, for meshes too
+  const unexpected = warnings.filter(w => !w.includes('SOG v3') && !w.includes('USDAParser') && !w.includes('object does not belong to this context'));
   check('splats: no console errors or unexpected warnings', errors.length === 0 && unexpected.length === 0, { errors, unexpected });
+  await page.context().close();
+}
+
+// ---------- reopening a splat: renderer download fails, first sort slow or never done ----------
+{
+  const { page } = await newPage({}, p => p.addInitScript(() => {
+    const post = Worker.prototype.postMessage, wait = localStorage.getItem('test-sort-delay'); // ms, or 'never'
+    Worker.prototype.postMessage = function (m, ...rest) {
+      if (!wait || m?.name !== 'sortSplats32') return post.call(this, m, ...rest);
+      if (wait !== 'never') setTimeout(() => post.call(this, m, ...rest), +wait);
+    };
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (k) {
+      if (k === 'scan-walk-opening') window.__cleared ??= { active: window.app.spark?.activeSplats, t: performance.now() };
+      return remove.call(this, k);
+    };
+  }));
+  await idle(page);
+  await load(page, 'room.spz');
+  await page.waitForSelector('#forget', { state: 'visible' });
+
+  await page.route(SPARK_URL, r => r.abort());
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('msg').textContent, null, { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const msg = await page.textContent('#msg'), kept = await saved(page), left = await marker(page);
+  check('splat renderer not downloaded on reopening: Korean message, saved file and 잊기 stay', /내려받지 못했습니다.*새로 고쳐/.test(msg) && kept?.name === 'room.spz' && left === null &&
+    await page.isVisible('#forget'), { msg, kept, left });
+  await page.unroute(SPARK_URL);
+
+  const clearedAt = async delay => {
+    await page.evaluate(d => localStorage.setItem('test-sort-delay', d), delay);
+    await page.reload();
+    await page.waitForFunction(() => window.__cleared, null, { timeout: 20000 }).catch(() => {});
+    return page.evaluate(() => window.__cleared);
+  };
+  const slow = await clearedAt('1500');
+  check('splats reopened: crash marker stays until they are drawn', slow?.active > 0, slow);
+  const never = await clearedAt('never');
+  check('splats never drawn: crash marker cleared after ~10s', never?.active === 0 && never.t > 9000 && never.t < 15000, never);
   await page.context().close();
 }
 
