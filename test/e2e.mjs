@@ -423,6 +423,63 @@ async function objectView(page, tag, file = 'object.usdz') {
   await page.context().close();
 }
 
+// ---------- Gaussian splats ----------
+{
+  const { page, errors, warnings } = await newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await idle(page);
+  const count = () => page.evaluate(() => {
+    let n = 0;
+    window.app.model?.traverse(o => { if (o.userData.splats) n += o.numSplats; });
+    return n;
+  });
+  // splats are sorted in a worker, so the first frames can be empty
+  const drawn = async () => {
+    let px = 0;
+    for (let i = 0; i < 20 && px <= 60; i++) { await page.waitForTimeout(250); px = await brightness(page); }
+    return px;
+  };
+  const px = {};
+  let s;
+  for (const file of ['room_splat.ply', 'room.splat', 'room.spz', 'room.sog']) {
+    await load(page, 'object.xyz'); // something else in between, so each file has to open by itself
+    await load(page, file);
+    const n = await count();
+    px[file] = await drawn();
+    s = await state(page);
+    check(`${file}: opens with every splat, drawn`, n === 13586 && near(s.size[1], 2.6, 0.02) && px[file] > 60, { n, size: s.size, brightness: px[file] });
+    check(`${file}: starts mid-height at the back of the room`, near(s.start[0], 0, 0.05) && near(s.start[1], 1.3, 0.05) && near(s.start[2], 1.75, 0.05) && `${s.pos}` === `${s.start}`, s);
+    check(`${file}: no 조명 button`, await page.isHidden('#light'), null);
+    await shot(page, `s-${file}`);
+  }
+  const all = Object.values(px);
+  check('splats: the four formats look the same', Math.max(...all) - Math.min(...all) <= 2, px);
+
+  await page.setInputFiles('#file', `${A}/room_v3.sog`);
+  await page.waitForFunction(() => /열 수 없습니다/.test(document.getElementById('toast').textContent), null, { timeout: 5000 }).catch(() => {});
+  await idle(page);
+  const toast = await page.textContent('#toast');
+  await page.waitForTimeout(300);
+  check('SOG v3: refused with what to save instead, open scan and saved file stay', /열 수 없습니다.*SOG v3.*SOG v2, SPZ, PLY/.test(toast) && (await count()) === 13586 &&
+    `${(await state(page)).start}` === `${s.start}` && (await saved(page))?.name === 'room.sog' && await page.isHidden('#intro'), { toast, saved: await saved(page) });
+
+  await page.reload();
+  await loaded(page).catch(() => {});
+  check('splats: reopened from IndexedDB after a reload', (await count()) === 13586 && (await drawn()) > 60, await count());
+
+  await load(page, 'hall.ply');
+  s = await state(page);
+  check('hall, half its splats on a desk, strays 50m off: starts across the hall from the desk', near(s.start[0], 0, 0.5) && near(s.start[1], 1.5, 0.5) && s.start[2] > 0.5 && s.start[2] < 1.8 && (await drawn()) > 60, s);
+  await shot(page, 's-hall');
+
+  await load(page, 'room_y.usdz');
+  s = await state(page);
+  check('a mesh scan after splats: opens, 조명 is back', (await count()) === 0 && near(s.start[1], 1.6, 0.01) && await page.isVisible('#light') && (await brightness(page)) > 60, s);
+
+  const unexpected = warnings.filter(w => !w.includes('SOG v3') && !w.includes('USDAParser'));
+  check('splats: no console errors or unexpected warnings', errors.length === 0 && unexpected.length === 0, { errors, unexpected });
+  await page.context().close();
+}
+
 // ---------- privacy and supply chain ----------
 {
   const { page, errors } = await newPage({});

@@ -12,8 +12,11 @@ Point clouds, the same points in both formats: room_y's surfaces every 5cm as
 room.xyz (x,y,z,r,g,b per line, commas, no header) and room.ply (ascii, PCL style: normals, curvature and a camera
 element after the vertices); object.xyz / object.ply (the cube); site.xyz (40 x 24m, ground sloping 0-1.5m,
 a mezzanine at 3.5m, a roof at 7m).
+Gaussian splats, y down as trainers write them: room_y's surfaces every 10cm as room_splat.ply (3DGS), room.splat,
+room.spz (v2) and room.sog (v2); room_v3.sog (the same with version 3); hall.ply (3DGS, 14 x 3 x 4m, half of the
+splats on a desk at the -z wall, 4% strays 50m away).
 """
-import math, os, sys, zipfile
+import gzip, io, json, math, os, random, struct, sys, zipfile
 from PIL import Image, ImageDraw
 from pxr import Usd, UsdGeom, UsdShade, Sdf, UsdUtils, Gf
 
@@ -160,6 +163,68 @@ def write_points(name, cloud):
     print(name, len(cloud), 'points')
 
 write_points('room', sample(range(len(counts)), 0.05))
+
+# splats: (position, colour) with one size and no rotation; turned 180 deg about x, so y points down
+R = 0.05  # m, one sigma
+byte = lambda v: max(0, min(255, round(v)))
+
+def write_3dgs(name, cloud):
+    names = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2', 'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3']
+    with open(os.path.join(out, name + '.ply'), 'wb') as f:
+        f.write(('ply\nformat binary_little_endian 1.0\nelement vertex %d\n' % len(cloud) + ''.join('property float %s\n' % a for a in names) + 'end_header\n').encode())
+        for (x, y, z), c in cloud:
+            f.write(struct.pack('<17f', x, -y, -z, 0, 0, 0, *((v / 255 - 0.5) / 0.28209479 for v in c), 5, *[math.log(R)] * 3, 1, 0, 0, 0))
+    print(name, len(cloud), 'splats')
+
+def write_splat(name, cloud):
+    with open(os.path.join(out, name + '.splat'), 'wb') as f:
+        for (x, y, z), c in cloud:
+            f.write(struct.pack('<6f8B', x, -y, -z, R, R, R, *c, 253, 255, 128, 128, 128))
+
+def write_spz(name, cloud):
+    b = struct.pack('<4sII4B', b'NGSP', 2, len(cloud), 0, 12, 0, 0)
+    b += b''.join(round(v * 4096).to_bytes(3, 'little', signed=True) for (x, y, z), _ in cloud for v in (x, -y, -z))
+    b += bytes([253]) * len(cloud)
+    b += bytes(byte(((v / 255 - 0.5) / 0.28209479 * 0.15 + 0.5) * 255) for _, c in cloud for v in c)
+    b += bytes([byte((math.log(R) + 10) * 16)] * 3 * len(cloud)) + bytes([128] * 3 * len(cloud))
+    with open(os.path.join(out, name + '.spz'), 'wb') as f:
+        f.write(gzip.compress(b))
+
+def write_sog(name, cloud, version):
+    w = math.ceil(math.sqrt(len(cloud)))
+    def webp(px):
+        im, buf = Image.new('RGBA', (w, w)), io.BytesIO()
+        im.putdata(px)
+        im.save(buf, 'WEBP', lossless=True, exact=True)
+        return buf.getvalue()
+    logs = [[math.copysign(math.log(abs(v) + 1), v) for v in (x, -y, -z)] for (x, y, z), _ in cloud]
+    lo, hi = [min(a) for a in zip(*logs)], [max(a) for a in zip(*logs)]
+    q = [[round((v - a) / (b - a) * 65535) for v, a, b in zip(p, lo, hi)] for p in logs]
+    files = {'means_l': [(*(v & 255 for v in p), 255) for p in q], 'means_u': [(*(v >> 8 for v in p), 255) for p in q],
+             'scales': [(0, 0, 0, 255)] * len(q), 'quats': [(128, 128, 128, 252)] * len(q), 'sh0': [(*c, 253) for _, c in cloud]}
+    meta = {'version': version, 'count': len(q), 'means': {'mins': lo, 'maxs': hi, 'files': ['means_l.webp', 'means_u.webp']},
+            'scales': {'codebook': [math.log(R)] * 256, 'files': ['scales.webp']}, 'quats': {'files': ['quats.webp']},
+            'sh0': {'codebook': [(i / 255 - 0.5) / 0.28209479 for i in range(256)], 'files': ['sh0.webp']}}
+    with zipfile.ZipFile(os.path.join(out, name + '.sog'), 'w') as z:
+        for k, px in files.items():
+            z.writestr(k + '.webp', webp(px))
+        z.writestr('meta.json', json.dumps(meta))
+
+room = [(p, c) for p, c, _ in sample(range(len(counts)), 0.1)]
+write_3dgs('room_splat', room)
+write_splat('room', room)
+write_spz('room', room)
+write_sog('room', room, 2)
+write_sog('room_v3', room, 3)
+
+rnd = random.Random(1)
+def scatter(n, x0, x1, y0, y1, z0, z1, c):
+    return [((rnd.uniform(x0, x1), rnd.uniform(y0, y1), rnd.uniform(z0, z1)), c) for _ in range(n)]
+wall, wood = (210, 200, 180), (150, 100, 60)
+write_3dgs('hall', scatter(4000, -7, 7, 0, 0, -2, 2, wood) + scatter(4000, -7, 7, 3, 3, -2, 2, wall)
+           + scatter(3000, -7, 7, 0, 3, -2, -2, wall) + scatter(3000, -7, 7, 0, 3, 2, 2, wall)
+           + scatter(1000, -7, -7, 0, 3, -2, 2, wall) + scatter(1000, 7, 7, 0, 3, -2, 2, wall)
+           + scatter(16000, -1, 1, 0, 1, -2, -1, (60, 90, 170)) + scatter(1300, -10, 10, 0, 10, 50, 50, wall))
 
 # site: ground sloping up 1.5m along x, a mezzanine at 3.5m, a roof at 7m, two end walls
 site = []
