@@ -169,8 +169,7 @@ async function splats(buf, fileName) {
   const mesh = new SplatMesh({ fileBytes: buf, fileName });
   await mesh.initialized;
   if (!mesh.numSplats) throw new Error('점이 없습니다');
-  if (!spark) scene.add(spark = new SparkRenderer({ renderer }));
-  mesh.userData.splats = true;
+  mesh.userData.splats = SparkRenderer; // setModel makes the renderer: another file may open before this one shows
   return new THREE.Group().add(mesh);
 }
 
@@ -222,10 +221,10 @@ function setModel(group) {
       o.userData.mats.flat().forEach(m => { m.map?.dispose(); m.dispose(); });
     });
   }
-  let meshes = 0, splat = false;
+  let meshes = 0, splat = null;
   const aniso = renderer.capabilities.getMaxAnisotropy();
   group.traverse(o => {
-    if (o.userData.splats) splat = true;
+    if (o.userData.splats) splat = o.userData.splats;
     if (!o.isMesh) return;
     meshes++;
     const many = Array.isArray(o.material);
@@ -248,6 +247,7 @@ function setModel(group) {
     o.material = o.userData.mats[+lit];
   });
   if (!splat) dropSpark();
+  else if (!spark) scene.add(spark = new splat({ renderer }));
   $('light').hidden = !meshes;
   model = group;
   fix.add(model);

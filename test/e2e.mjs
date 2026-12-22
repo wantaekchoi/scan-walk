@@ -489,6 +489,22 @@ async function objectView(page, tag, file = 'object.usdz') {
   check('splats after a mesh scan: drawn', (await count()) === 13586 && (await drawn()) > 60, await count());
 
   const fs = await import('node:fs');
+  // a points file dropped while a splat file is still opening: whichever ends up shown must have what it draws with
+  const bare = await page.evaluate(async b64 => {
+    const spz = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    let bad = 0;
+    for (let i = 0; i < 40; i++) {
+      const first = window.app.open(new File([spz], 'a.spz'));
+      await new Promise(r => setTimeout(r, i % 9));
+      await Promise.all([first, window.app.open(new File(['0,0,0,9,9,9\n1,1,1,9,9,9\n'], 'b.xyz'))]);
+      let splat = false;
+      window.app.model.traverse(o => { splat ||= !!o.userData.splats; });
+      bad += splat !== !!window.app.spark;
+    }
+    return bad;
+  }, fs.readFileSync(`${A}/room.spz`).toString('base64'));
+  check('splats and points opened at once: a shown splat has its renderer', bare === 0, bare);
+
   const ascii = fs.readFileSync(`${A}/room.ply`, 'latin1').replace('property float curvature', 'property float f_dc_0');
   await page.setInputFiles('#file', { name: 'ascii.ply', mimeType: 'application/octet-stream', buffer: Buffer.from(ascii, 'latin1') });
   await page.waitForFunction(() => { let p = false; window.app.model.traverse(o => { p ||= o.isPoints; }); return p; }, null, { timeout: 5000 }).catch(() => {});
