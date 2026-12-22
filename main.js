@@ -61,10 +61,12 @@ async function open(file, save = true) {
     busy('모델 해석 중');
     await nextPaint();
     const ext = (file.name || '').toLowerCase().split('.').pop();
-    const group = ext === 'xyz' ? points(parseXYZ(buf)) : ext === 'ply' ? ply(buf)
+    const group = ext === 'xyz' ? points(parseXYZ(buf))
+      : SPLATS.includes(ext) || (ext === 'ply' && isSplatPly(buf)) ? await splats(buf, file.name)
+      : ext === 'ply' ? ply(buf)
       : await new Promise((resolve, reject) => new USDLoader().parse(buf, '', resolve, reject));
     let parts = 0;
-    group.traverse(o => (o.isMesh || o.isPoints) && parts++);
+    group.traverse(o => (o.isMesh || o.isPoints || o.userData.splats) && parts++);
     if (!parts) throw new Error('메시가 없습니다');
     busy('바닥 찾는 중');
     await nextPaint();
@@ -149,6 +151,20 @@ function ply(buf) {
   return points(g);
 }
 
+// Gaussian splats. The renderer is 2.9MB, so it loads with the first splat file.
+const SPLATS = ['spz', 'sog', 'splat', 'ksplat'];
+const isSplatPly = buf => new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096))).split('end_header')[0].includes(' f_dc_0');
+let spark = null;
+async function splats(buf, fileName) {
+  const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
+  const mesh = new SplatMesh({ fileBytes: buf, fileName });
+  await mesh.initialized;
+  if (!mesh.numSplats) throw new Error('점이 없습니다');
+  if (!spark) scene.add(spark = new SparkRenderer({ renderer }));
+  mesh.userData.splats = true;
+  return new THREE.Group().add(mesh);
+}
+
 function points(g) {
   finite(g);
   const group = new THREE.Group();
@@ -176,15 +192,17 @@ function setModel(group) {
   if (model) {
     fix.remove(model);
     model.traverse(o => {
+      if (o.userData.splats) o.dispose();
       if (o.isPoints) { o.geometry.dispose(); o.material.dispose(); }
       if (!o.isMesh) return;
       o.geometry.dispose();
       o.userData.mats.flat().forEach(m => { m.map?.dispose(); m.dispose(); });
     });
   }
-  let meshes = 0;
+  let meshes = 0, splat = false;
   const aniso = renderer.capabilities.getMaxAnisotropy();
   group.traverse(o => {
+    if (o.userData.splats) splat = true;
     if (!o.isMesh) return;
     meshes++;
     const many = Array.isArray(o.material);
@@ -209,7 +227,8 @@ function setModel(group) {
   $('light').hidden = !meshes;
   model = group;
   fix.add(model);
-  axis = scale = 0;
+  axis = splat ? AXES.findIndex(a => a[0] === '-Y') : 0; // splat trainers keep the photo convention, y down
+  scale = 0;
   rebuild();
 }
 
@@ -219,11 +238,12 @@ function rebuild() {
   fix.updateMatrixWorld(true);
   bounds.makeEmpty();
   const ys = [], ws = [], vy = [];
-  model.traverse(o => (o.isMesh || o.isPoints) && heights(o, ys, ws, vy));
-  const centre = bounds.getCenter(new THREE.Vector3());
+  let middle = null;
+  model.traverse(o => o.userData.splats ? (middle = splatBounds(o)) : (o.isMesh || o.isPoints) && heights(o, ys, ws, vy));
   const size = bounds.getSize(new THREE.Vector3());
   const object = Math.max(size.x, size.z) < 2 || (size.y < 2 && Math.min(size.x, size.z) < 2);
-  const floor = object ? null : floorHeight(ys, ws, vy);
+  const centre = !object && middle || bounds.getCenter(new THREE.Vector3());
+  const floor = object || middle ? null : floorHeight(ys, ws, vy);
   // back off along +z until the bounding sphere fits the narrower FOV
   if (object) centre.z += size.length() / 2 / Math.sin(Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(camera.aspect, 1)));
   start.copy(centre);
@@ -256,6 +276,21 @@ function heights(o, ys, ws, vy) {
     const area = Math.abs((w[b + 2] - w[a + 2]) * (w[c] - w[a]) - (w[b] - w[a]) * (w[c + 2] - w[a + 2])) / 2; // |cross.y| / 2
     if (area) { ys.push((w[a + 1] + w[b + 1] + w[c + 1]) / 3); ws.push(area); }
   }
+}
+
+// Photo-made splats have no metric scale to find a floor with, so they start at the median splat.
+// Bounds are the 1-99% range: strays float far outside the scan.
+function splatBounds(o) {
+  const v = new THREE.Vector3(), xyz = [[], [], []];
+  o.forEachSplat((i, centre, scales, quat, opacity) => {
+    v.copy(centre).applyMatrix4(o.matrixWorld);
+    if (opacity >= 0.1 && Number.isFinite(v.x + v.y + v.z)) v.toArray().forEach((c, k) => xyz[k].push(c));
+  });
+  if (!xyz[0].length) return null;
+  const q = xyz.map(a => quantiles(a, null, 0.01, 0.5, 0.99));
+  bounds.min.set(...q.map(a => a[0]));
+  bounds.max.set(...q.map(a => a[2]));
+  return new THREE.Vector3(...q.map(a => a[1]));
 }
 
 // lowest 15cm layer in the lower half of the 1-99% height range holding >= 30% of that half's heaviest; null if none

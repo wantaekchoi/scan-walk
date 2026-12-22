@@ -50,7 +50,8 @@
 {
   "imports": {
     "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+    "@sparkjsdev/spark": "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.min.js"
   },
   "integrity": {
     "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js": "sha384-m8JoFX52V6NGv2usipnlLJKnJfL7IE8dbniPDDCSGSQv3Hm4n6PjfV6syVwfuoRc",
@@ -60,7 +61,9 @@
     "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/loaders/usd/USDCParser.js": "sha384-jtNzQ/A2LAXMgcV+53Fk4i62KvSbeSm2ffu/9TgZEhMo+4VnXWecGdlMVj1IcBGM",
     "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/loaders/usd/USDComposer.js": "sha384-Gfig92tDYhqYeB6ywjxicuNEg2uS9Im7uTZKs2LkmMz0fW77jVFCIi7LTi10wNx9",
     "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/fflate.module.js": "sha384-WfAf3P1ihuiJhAj/FmfdKxOqoKSzTJ1JQEyTB4vuhzg+4QYUKf4Abi6Bijn0sbr6",
-    "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/loaders/PLYLoader.js": "sha384-yPxeAR7sQ1Exu1qZmlojrqLhZsu1PApWAceaS3RREJh8KPrOpgPaUX3nXteCpF96"
+    "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/loaders/PLYLoader.js": "sha384-yPxeAR7sQ1Exu1qZmlojrqLhZsu1PApWAceaS3RREJh8KPrOpgPaUX3nXteCpF96",
+    "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/postprocessing/Pass.js": "sha384-927X5fcqlqKPsXZV1w3tv5BZx797OXX3D/TDJk0FHwJd12z58B5aqS77g5LZoprI",
+    "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.min.js": "sha384-l3YW4aoELVLOS/98pVdbtomTlNC5JI/wquoyOlZU+QquatER+rivqZRZ9cGm6EJO"
   }
 }
 </script>
@@ -83,7 +86,7 @@
 </div>
 <div id="intro">
   <h1>scan-walk</h1>
-  <p>LiDAR 스캔(USDZ·PLY·XYZ)을 열어 날아다니며 봅니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
+  <p>LiDAR 스캔(USDZ·PLY·XYZ)이나 가우시안 스플랫(PLY·SPZ·SOG)을 열어 날아다니며 봅니다. 파일은 이 기기 밖으로 나가지 않습니다.</p>
   <button id="intro-open">스캔 열기</button>
   <p>폰: 왼쪽 엄지 이동, 오른쪽 엄지 시점.<br>
      PC: 파일 끌어다 놓기. 클릭 후 마우스 시점, WASD 이동, Space/E 위, Shift/Q 아래.</p>
