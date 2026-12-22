@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { USDLoader } from 'three/addons/loaders/USDLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+import { unzipSync, strFromU8 } from 'three/addons/libs/fflate.module.js';
 import { setupInput } from './input.js';
 
 const EYE = 1.6, FLY = 3, CLIMB = 2; // m over the floor, m/s, m/s
@@ -156,6 +157,7 @@ const SPLATS = ['spz', 'sog', 'splat', 'ksplat'];
 const isSplatPly = buf => new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096))).split('end_header')[0].includes(' f_dc_0');
 let spark = null;
 async function splats(buf, fileName) {
+  if (/\.sog$/i.test(fileName)) checkSog(buf);
   const { SparkRenderer, SplatMesh } = await import('@sparkjsdev/spark');
   const mesh = new SplatMesh({ fileBytes: buf, fileName });
   await mesh.initialized;
@@ -163,6 +165,13 @@ async function splats(buf, fileName) {
   if (!spark) scene.add(spark = new SparkRenderer({ renderer }));
   mesh.userData.splats = true;
   return new THREE.Group().add(mesh);
+}
+
+// Spark 2.4.0 opens SOG v3 without an error and draws it wrong
+function checkSog(buf) {
+  const [meta] = Object.values(unzipSync(new Uint8Array(buf), { filter: f => /(^|\/)meta\.json$/.test(f.name) }));
+  const version = meta && JSON.parse(strFromU8(meta)).version;
+  if (version >= 3) throw new Error(`SOG v${version} 파일은 지원하지 않습니다. SOG v2, SPZ, PLY 중 하나로 저장해 주세요`);
 }
 
 function points(g) {
@@ -238,12 +247,12 @@ function rebuild() {
   fix.updateMatrixWorld(true);
   bounds.makeEmpty();
   const ys = [], ws = [], vy = [];
-  let middle = null;
-  model.traverse(o => o.userData.splats ? (middle = splatBounds(o)) : (o.isMesh || o.isPoints) && heights(o, ys, ws, vy));
+  let inside = null;
+  model.traverse(o => o.userData.splats ? (inside = splatBounds(o)) : (o.isMesh || o.isPoints) && heights(o, ys, ws, vy));
   const size = bounds.getSize(new THREE.Vector3());
   const object = Math.max(size.x, size.z) < 2 || (size.y < 2 && Math.min(size.x, size.z) < 2);
-  const centre = !object && middle || bounds.getCenter(new THREE.Vector3());
-  const floor = object || middle ? null : floorHeight(ys, ws, vy);
+  const centre = !object && inside || bounds.getCenter(new THREE.Vector3());
+  const floor = object || inside ? null : floorHeight(ys, ws, vy);
   // back off along +z until the bounding sphere fits the narrower FOV
   if (object) centre.z += size.length() / 2 / Math.sin(Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(camera.aspect, 1)));
   start.copy(centre);
@@ -278,8 +287,9 @@ function heights(o, ys, ws, vy) {
   }
 }
 
-// Photo-made splats have no metric scale to find a floor with, so they start at the median splat.
 // Bounds are the 1-99% range: strays float far outside the scan.
+// Photo-made splats have no metric scale to find a floor with, so the start comes from the 10-90% box, which few
+// splats outside the walls can stretch: its middle, moved back along +z to 85% so that the view is across the room.
 function splatBounds(o) {
   const v = new THREE.Vector3(), xyz = [[], [], []];
   o.forEachSplat((i, centre, scales, quat, opacity) => {
@@ -287,10 +297,10 @@ function splatBounds(o) {
     if (opacity >= 0.1 && Number.isFinite(v.x + v.y + v.z)) v.toArray().forEach((c, k) => xyz[k].push(c));
   });
   if (!xyz[0].length) return null;
-  const q = xyz.map(a => quantiles(a, null, 0.01, 0.5, 0.99));
+  const q = xyz.map(a => quantiles(a, null, 0.01, 0.1, 0.9, 0.99));
   bounds.min.set(...q.map(a => a[0]));
-  bounds.max.set(...q.map(a => a[2]));
-  return new THREE.Vector3(...q.map(a => a[1]));
+  bounds.max.set(...q.map(a => a[3]));
+  return new THREE.Vector3(...q.map(([, a, b], k) => a + (b - a) * (k === 2 ? 0.85 : 0.5)));
 }
 
 // lowest 15cm layer in the lower half of the 1-99% height range holding >= 30% of that half's heaviest; null if none
