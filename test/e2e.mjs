@@ -272,7 +272,7 @@ async function objectView(page, tag, file = 'object.usdz') {
   await idle(page);
   await page.waitForTimeout(1000);
   const prompt = await page.evaluate(() => ({ again: !document.getElementById('again').hidden, msg: document.getElementById('msg').textContent, model: !window.app.bounds.isEmpty() }));
-  check('crash marker at start-up: asks instead of reopening', prompt.again && prompt.msg.includes('멈췄어요') && !prompt.model, prompt);
+  check('crash marker at start-up: asks instead of reopening', prompt.again && prompt.msg.includes('멈췄습니다') && !prompt.model, prompt);
   await shot(page, 'd8-crash-prompt');
   await page.click('#reopen');
   await loaded(page);

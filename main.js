@@ -60,7 +60,7 @@ function readFile(file) {
 async function open(file, save = true) {
   try {
     const buf = await readFile(file);
-    busy('모델 해석 중');
+    busy('모델 여는 중');
     await nextPaint();
     const ext = (file.name || '').toLowerCase().split('.').pop();
     const group = ext === 'xyz' ? points(parseXYZ(buf))
@@ -412,7 +412,7 @@ addEventListener('resize', resize);
 resize();
 canvas.addEventListener('webglcontextlost', () => {
   mark(true);
-  busy('그래픽 메모리가 모자라 화면을 잃었습니다. 안 돌아오면 페이지를 새로 고쳐 주세요.');
+  busy('그래픽 메모리가 모자라 화면이 사라졌습니다. 돌아오지 않으면 페이지를 새로 고쳐 주세요.');
 });
 canvas.addEventListener('webglcontextrestored', () => {
   if (spark) { // its GPU-made splat and order textures are gone; a new one makes them again
@@ -495,6 +495,6 @@ idb('readonly', st => st.get('last'))
     saved = file;
     $('forget').hidden = false;
     if (!marked()) return reopen();
-    $('msg').textContent = `지난번에 저장된 스캔(${file.name || '이름 없음'})을 열다가 멈췄어요. 메모리가 모자랐을 수 있습니다.`;
+    $('msg').textContent = `지난번에 저장된 스캔(${file.name || '이름 없음'})을 열다가 멈췄습니다. 메모리가 모자랐을 수 있습니다.`;
     $('again').hidden = false;
   });
